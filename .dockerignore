@@ -1,0 +1,16 @@
+/target
+/data
+/.env
+/.env.*
+/configs/employees.yaml
+/docker-compose.override.yml
+.git
+.github
+__pycache__
+*.pyc
+docs
+README*.md
+CHANGELOG.md
+LICENSE
+SECURITY.md
+CONTRIBUTING.md

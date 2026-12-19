@@ -1,0 +1,482 @@
+syntax = "proto3";
+package agyfleet.v1;
+
+// =============================================================================
+// 1. Client-Facing Image Generation Service (Strict 1-to-1 Employee Seat Binding)
+// =============================================================================
+service ImageGenService {
+  // Accepts 1 or more prompts; fans out across the caller's OWN worker slots.
+  rpc SubmitImageBatch(ImageBatchRequest) returns (ImageBatchHandle);
+  // Streams real-time progress events for all jobs in a batch.
+  rpc WatchBatchProgress(BatchRef) returns (stream ProgressEvent);
+  // Cancels a specific job owned by the caller.
+  rpc CancelJob(JobRef) returns (JobStatus);
+  // Responds to a Happy-style PreToolUse interactive permission prompt.
+  rpc RespondApproval(ApprovalDecision) returns (Empty);
+}
+
+// =============================================================================
+// 2. Central Audit & Asset Vault Service (SQLite WAL + Local File Storage)
+// =============================================================================
+service AuditService {
+  rpc ListWorkers(Empty) returns (WorkerList);
+  rpc QueryAuditLog(AuditQuery) returns (AuditLogPage);
+  rpc GetAsset(AssetRef) returns (AssetMetadata);
+  rpc DownloadAsset(AssetRef) returns (stream AssetChunk);
+  rpc ReviewAsset(ReviewAssetRequest) returns (AssetMetadata);
+}
+
+// =============================================================================
+// 3. Self-Service Employee Onboarding Service (Zero Manual Terminal Access)
+// =============================================================================
+service AuthOnboardingService {
+  // Spawns `agy login --no-browser` in the caller's own worker container and returns the OAuth URL.
+  rpc StartWorkerLogin(Empty) returns (LoginChallenge);
+  // Sends the pasted one-time authorization code to the PTY stdin (never logged) and verifies `--status`.
+  rpc SubmitLoginCode(LoginCodeSubmission) returns (LoginResult);
+  // Runs `agy logout` inside the caller's own worker container.
+  rpc LogoutWorker(Empty) returns (Empty);
+}
+
+// =============================================================================
+// 4. Optional Interactive Terminal Takeover (Happy-style Live Terminal)
+// =============================================================================
+service TerminalService {
+  rpc AttachTerminal(stream PtyFrame) returns (stream PtyFrame);
+}
+
+// =============================================================================
+// 5. Internal Worker Reverse-Tunnel & Artifact Upload Service
+// =============================================================================
+service WorkerTunnelService {
+  // Persistent outbound bidirectional control stream opened by agy-proxy.
+  rpc ConnectWorker(stream WorkerFrame) returns (stream ControllerCommand);
+  // Streams generated PNG/JPEG/WebP artifacts captured by PostToolUse hooks into /data/assets/.
+  rpc UploadArtifact(stream ArtifactChunk) returns (ArtifactReceipt);
+}
+
+// =============================================================================
+// 6. Shared Worker Pool Service (Unauthenticated, Dynamic Per-Job Sharding)
+// =============================================================================
+// Treats all connected, READY workers as one shared pool. There is no caller
+// identity, employee role or seat binding: every prompt/job is scheduled
+// independently onto the least-loaded worker at dispatch time. Requests with an
+// existing conversation_id stay pinned to the worker that owns that conversation.
+service PoolService {
+  // Accepts 1+ prompts, creates one shardable job per prompt, and dispatches as
+  // many as there are free pool slots; the rest wait in the global pool queue.
+  rpc SubmitPoolBatch(PoolBatchRequest) returns (PoolBatchHandle);
+  // Streams progress for all jobs in a pool batch (history + live events).
+  rpc WatchPoolBatchProgress(PoolBatchRef) returns (stream ProgressEvent);
+  // Returns current state, placement, attempt count and produced assets of one pool job.
+  rpc GetPoolJob(PoolJobRef) returns (PoolJobStatus);
+  // Cancels a queued or running pool job.
+  rpc CancelPoolJob(PoolJobRef) returns (PoolJobStatus);
+  // Returns live per-worker load and queue depth (load-balancer introspection).
+  rpc GetPoolStatus(Empty) returns (PoolStats);
+}
+
+// =============================================================================
+// Common Messages
+// =============================================================================
+message Empty {}
+
+message BatchRef {
+  string batch_id = 1;
+}
+
+message JobRef {
+  string job_id = 1;
+}
+
+message AssetRef {
+  string asset_id = 1;
+}
+
+// A visual reference supplied with a generation request (img2img / editing).
+// Carried inline to the assigned worker for dispatch; never exposed publicly.
+message ReferenceImage {
+  string mime_type = 1; // image/png | image/jpeg | image/webp
+  bytes data = 2;
+  string sha256 = 3;    // optional lowercase hex digest of `data`
+}
+
+// =============================================================================
+// Image Generation & Fan-Out Messages
+// =============================================================================
+message ImageBatchRequest {
+  string game_project = 1;
+  string conversation_id = 2;
+  repeated ImagePromptSpec prompts = 3;
+  int32 max_parallel = 4;
+  int32 timeout_seconds = 5;
+  map<string, string> tags = 6;
+}
+
+message ImagePromptSpec {
+  string label = 1;
+  string prompt = 2;
+  repeated string reference_asset_ids = 3;
+  string output_subdir = 4;
+}
+
+message ImageBatchHandle {
+  string batch_id = 1;
+  string worker_id = 2;
+  string employee_email = 3;
+  repeated string job_ids = 4;
+}
+
+message JobStatus {
+  string job_id = 1;
+  string batch_id = 2;
+  string worker_id = 3;
+  string employee_email = 4;
+  string conversation_id = 5;
+  string label = 6;
+  string status = 7; // QUEUED|RUNNING|AWAITING_APPROVAL|GENERATING|COMPLETED|CANCELLED|DENIED|FAILED
+  string error_message = 8;
+}
+
+message ProgressEvent {
+  string batch_id = 1;
+  string job_id = 2;
+  string conversation_id = 3;
+  string phase = 4; // QUEUED|RUNNING|AWAITING_APPROVAL|GENERATING|ARTIFACT_CAPTURED|COMPLETED|CANCELLED|DENIED|FAILED
+  string message = 5;
+  string approval_id = 6;
+  string tool_name = 7;
+  string tool_args_json = 8;
+  repeated string asset_ids = 9;
+  int64 timestamp_ms = 10;
+}
+
+message ApprovalDecision {
+  string approval_id = 1;
+  bool allow = 2;
+  string reason = 3;
+}
+
+// =============================================================================
+// Audit & Local Vault Messages
+// =============================================================================
+message WorkerInfo {
+  string worker_id = 1;
+  string employee_email = 2;
+  string auth_status = 3;       // LOGGED_OUT | READY | EXPIRED
+  string connection_state = 4;  // ONLINE | OFFLINE
+  int32 max_concurrency = 5;
+  string agy_version = 6;
+  string last_heartbeat = 7;
+  string signed_in_email = 8;   // actual Google account reported by `agy login --status`
+}
+
+message WorkerList {
+  repeated WorkerInfo workers = 1;
+}
+
+message AuditQuery {
+  string game_project = 1;
+  string employee_email = 2;
+  string review_status = 3; // PENDING | APPROVED | REJECTED
+  string search_prompt = 4;
+  int32 limit = 5;
+  int32 offset = 6;
+}
+
+message AssetMetadata {
+  string asset_id = 1;
+  string job_id = 2;
+  string worker_id = 3;
+  string employee_email = 4;
+  string game_project = 5;
+  string conversation_id = 6;
+  string prompt_excerpt = 7;
+  string tool_args_json = 8;
+  string sha256 = 9;
+  string rel_path = 10;
+  string mime_type = 11;
+  int64 byte_size = 12;
+  int32 width = 13;
+  int32 height = 14;
+  string review_status = 15;
+  string reviewed_by = 16;
+  string review_note = 17;
+  string reviewed_at = 18;
+  string created_at = 19;
+  string signed_download_url = 20;
+}
+
+message AuditLogPage {
+  repeated AssetMetadata assets = 1;
+  int64 total_count = 2;
+}
+
+message AssetChunk {
+  bytes data = 1;
+}
+
+message ReviewAssetRequest {
+  string asset_id = 1;
+  string review_status = 2; // APPROVED | REJECTED
+  string review_note = 3;
+}
+
+// =============================================================================
+// Employee Self-Service Login Onboarding Messages
+// =============================================================================
+message LoginChallenge {
+  string login_session_id = 1;
+  string worker_id = 2;
+  string employee_email = 3;
+  string auth_url = 4;
+  string instructions = 5;
+  int32 expires_in_seconds = 6;
+}
+
+message LoginCodeSubmission {
+  string login_session_id = 1;
+  string authorization_code = 2;
+}
+
+message LoginResult {
+  string worker_id = 1;
+  string auth_status = 2; // READY | FAILED
+  string message = 3;
+  string login_session_id = 4;
+  string signed_in_email = 5;
+}
+
+// =============================================================================
+// Interactive Terminal Messages
+// =============================================================================
+message PtyInit {
+  string session_name = 1;
+  string conversation_id = 2;
+  uint32 cols = 3;
+  uint32 rows = 4;
+}
+
+message WindowSize {
+  uint32 cols = 1;
+  uint32 rows = 2;
+}
+
+message PtyFrame {
+  string pty_session_id = 1;
+  oneof payload {
+    PtyInit init = 2;
+    bytes data = 3;
+    WindowSize resize = 4;
+    bool close = 5;
+  }
+}
+
+// =============================================================================
+// Worker Reverse-Tunnel Messages (agy-proxy <-> fleet-controller)
+// =============================================================================
+message WorkerRegister {
+  string worker_id = 1;
+  string employee_email = 2;
+  int32 max_concurrency = 3;
+  string agy_version = 4;
+  string auth_status = 5; // LOGGED_OUT | READY | EXPIRED
+  string signed_in_email = 6;
+}
+
+message WorkerHeartbeat {
+  string worker_id = 1;
+  string auth_status = 2;
+  int32 active_jobs = 3;
+  int32 active_pty_sessions = 4;
+  int64 timestamp_ms = 5;
+  string signed_in_email = 6;
+}
+
+message HookEventNotice {
+  string job_id = 1;
+  string batch_id = 2;
+  string conversation_id = 3;
+  string event_type = 4; // prompt | pre_tool | post_tool | stop
+  string tool_name = 5;
+  string payload_json = 6;
+}
+
+message ApprovalRequest {
+  string approval_id = 1;
+  string job_id = 2;
+  string batch_id = 3;
+  string tool_name = 4;
+  string tool_args_json = 5;
+  string reason = 6;
+}
+
+message JobFinished {
+  string job_id = 1;
+  string batch_id = 2;
+  string conversation_id = 3;
+  string status = 4; // COMPLETED | CANCELLED | DENIED | FAILED
+  string error_message = 5;
+}
+
+message WorkerFrame {
+  oneof payload {
+    WorkerRegister register = 1;
+    WorkerHeartbeat heartbeat = 2;
+    ProgressEvent progress = 3;
+    HookEventNotice hook_event = 4;
+    ApprovalRequest approval_request = 5;
+    JobFinished job_finished = 6;
+    LoginChallenge login_challenge = 7;
+    LoginResult login_result = 8;
+    PtyFrame pty_output = 9;
+    LogoutResult logout_result = 10;
+  }
+}
+
+message LogoutResult {
+  string request_id = 1;
+  bool success = 2;
+  string message = 3;
+}
+
+message DispatchJobCommand {
+  string job_id = 1;
+  string batch_id = 2;
+  string game_project = 3;
+  string conversation_id = 4;
+  string label = 5;
+  string prompt = 6;
+  repeated string reference_asset_ids = 7;
+  string output_subdir = 8;
+  int32 timeout_seconds = 9;
+  repeated ReferenceImage reference_images = 10;
+  // Pool image jobs must upload at least one generated artifact to count as COMPLETED.
+  bool require_artifact = 11;
+}
+
+message StartLoginCommand {
+  string login_session_id = 1;
+  int32 timeout_seconds = 2;
+}
+
+message SubmitLoginCodeCommand {
+  string login_session_id = 1;
+  string authorization_code = 2;
+}
+
+message LogoutCommand {
+  string request_id = 1;
+}
+
+message ControllerCommand {
+  oneof payload {
+    DispatchJobCommand dispatch_job = 1;
+    JobRef cancel_job = 2;
+    ApprovalDecision approval_decision = 3;
+    StartLoginCommand start_login = 4;
+    SubmitLoginCodeCommand submit_login_code = 5;
+    LogoutCommand logout = 6;
+    PtyFrame pty_input = 7;
+  }
+}
+
+// =============================================================================
+// Artifact Upload Messages (Hook -> agy-proxy -> fleet-controller)
+// =============================================================================
+message ArtifactHeader {
+  string worker_id = 1;
+  string employee_email = 2;
+  string job_id = 3;
+  string batch_id = 4;
+  string game_project = 5;
+  string conversation_id = 6;
+  string prompt_excerpt = 7;
+  string tool_args_json = 8;
+  string filename = 9;
+  string mime_type = 10;
+  string expected_sha256 = 11;
+}
+
+message ArtifactChunk {
+  oneof payload {
+    ArtifactHeader header = 1;
+    bytes data = 2;
+  }
+}
+
+message ArtifactReceipt {
+  string asset_id = 1;
+  string sha256 = 2;
+  string rel_path = 3;
+  int64 byte_size = 4;
+  string signed_download_url = 5;
+}
+
+// =============================================================================
+// Shared Worker Pool Messages
+// =============================================================================
+message PoolBatchRef {
+  string batch_id = 1;
+}
+
+message PoolJobRef {
+  string job_id = 1;
+}
+
+message PoolBatchRequest {
+  string game_project = 1;
+  // Optional existing conversation to continue. When set, every job in this
+  // request is pinned to the worker that owns the conversation.
+  string conversation_id = 2;
+  repeated ImagePromptSpec prompts = 3;
+  int32 timeout_seconds = 4;
+  map<string, string> tags = 5;
+  // Optional informational caller-supplied label for audit/logging only.
+  string client_label = 6;
+  // Optional inline visual references (at most 3). Applied to every prompt in
+  // this pool batch as image-to-image conditioning input.
+  repeated ReferenceImage reference_images = 7;
+}
+
+message PoolJobStatus {
+  string job_id = 1;
+  string batch_id = 2;
+  string worker_id = 3;          // empty while the job is waiting in the pool queue
+  string label = 4;
+  string status = 5;             // QUEUED|RUNNING|...|COMPLETED|CANCELLED|DENIED|FAILED
+  string conversation_id = 6;    // requested or generated conversation id
+  string error_message = 7;
+  int32 attempt = 8;             // dispatch attempts so far (1 = first try, 2 = automatic retry)
+  repeated AssetMetadata assets = 9;
+}
+
+message PoolBatchHandle {
+  string batch_id = 1;
+  repeated string job_ids = 2;
+  repeated PoolJobStatus jobs = 3;
+  string client_label = 4;
+}
+
+message PoolWorkerLoad {
+  string worker_id = 1;
+  string auth_status = 2;
+  string connection_state = 3;
+  int32 max_concurrency = 4;
+  int32 active_jobs = 5;
+  int32 available_slots = 6;
+  bool eligible = 7;             // connected, READY and not quota-blocked
+  bool quota_blocked = 8;        // image-generation quota circuit is open
+  string quota_blocked_until = 9; // RFC 3339 instant when the worker is retried
+  string quota_block_reason = 10;
+  int32 quota_retry_after_seconds = 11;
+}
+
+message PoolStats {
+  repeated PoolWorkerLoad workers = 1;
+  int32 queued_jobs = 2;
+  int32 running_jobs = 3;
+  int32 total_capacity = 4;
+  int32 available_slots = 5;
+  int32 quota_blocked_workers = 6;
+}

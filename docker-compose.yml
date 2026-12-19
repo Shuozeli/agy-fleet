@@ -1,0 +1,88 @@
+x-worker-common: &worker-common
+  build:
+    context: .
+    dockerfile: docker/worker.Dockerfile
+  image: agy-fleet-worker:local
+  depends_on:
+    - fleet-controller
+  networks:
+    - fleet-net
+  cpus: "2.0"
+  mem_limit: "2g"
+  pids_limit: 512
+  restart: unless-stopped
+
+services:
+  fleet-controller:
+    build:
+      context: .
+      dockerfile: docker/controller.Dockerfile
+    image: agy-fleet-controller:local
+    ports:
+      - "${FLEET_GRPC_BIND:-127.0.0.1:8443}:8443" # gRPC API & outbound worker tunnel
+      - "${FLEET_HTTP_BIND:-127.0.0.1:8080}:8080" # Studio Web Dashboard & HMAC-signed /files/<asset_id>
+    environment:
+      FLEET_DATA_DIR: /data
+      FLEET_PUBLIC_HTTP_URL: "${FLEET_PUBLIC_HTTP_URL:-http://localhost:8080}"
+      FLEET_HMAC_SECRET: "${FLEET_HMAC_SECRET:?set FLEET_HMAC_SECRET in .env, e.g. openssl rand -hex 32}"
+      FLEET_JWT_SECRET: "${FLEET_JWT_SECRET:?set FLEET_JWT_SECRET in .env, e.g. openssl rand -hex 32}"
+      FLEET_EMPLOYEES_FILE: "/etc/agy-fleet/employees.yaml"
+      FLEET_ALLOW_DEV_HEADERS: "${FLEET_ALLOW_DEV_HEADERS:-false}"
+    volumes:
+      - ./data:/data
+      - ./configs/employees.yaml:/etc/agy-fleet/employees.yaml:ro
+    networks:
+      - fleet-net
+    restart: unless-stopped
+
+  agy-worker-01:
+    <<: *worker-common
+    environment:
+      AGY_WORKER_ID: agy-worker-01
+      AGY_EMPLOYEE_EMAIL: "${AGY_WORKER_01_EMAIL:-account-01@studio.local}"
+      AGY_CONTROLLER_ADDR: http://fleet-controller:8443
+      AGY_WORKER_TOKEN: "${AGY_WORKER_01_TOKEN:?set AGY_WORKER_01_TOKEN in .env}"
+      AGY_MAX_CONCURRENCY: "2"
+      AGY_REQUIRE_PRE_TOOL_APPROVAL: "${AGY_REQUIRE_PRE_TOOL_APPROVAL:-false}"
+    volumes:
+      - agy_home_01:/home/agy
+      - agy_work_01:/workspace
+
+  agy-worker-02:
+    <<: *worker-common
+    environment:
+      AGY_WORKER_ID: agy-worker-02
+      AGY_EMPLOYEE_EMAIL: "${AGY_WORKER_02_EMAIL:-account-02@studio.local}"
+      AGY_CONTROLLER_ADDR: http://fleet-controller:8443
+      AGY_WORKER_TOKEN: "${AGY_WORKER_02_TOKEN:?set AGY_WORKER_02_TOKEN in .env}"
+      AGY_MAX_CONCURRENCY: "2"
+      AGY_REQUIRE_PRE_TOOL_APPROVAL: "${AGY_REQUIRE_PRE_TOOL_APPROVAL:-false}"
+    volumes:
+      - agy_home_02:/home/agy
+      - agy_work_02:/workspace
+
+  agy-worker-03:
+    <<: *worker-common
+    environment:
+      AGY_WORKER_ID: agy-worker-03
+      AGY_EMPLOYEE_EMAIL: "${AGY_WORKER_03_EMAIL:-account-03@studio.local}"
+      AGY_CONTROLLER_ADDR: http://fleet-controller:8443
+      AGY_WORKER_TOKEN: "${AGY_WORKER_03_TOKEN:?set AGY_WORKER_03_TOKEN in .env}"
+      AGY_MAX_CONCURRENCY: "2"
+      AGY_REQUIRE_PRE_TOOL_APPROVAL: "${AGY_REQUIRE_PRE_TOOL_APPROVAL:-false}"
+    volumes:
+      - agy_home_03:/home/agy
+      - agy_work_03:/workspace
+
+networks:
+  # Workers open zero listening TCP ports; they only dial outbound to fleet-controller:8443.
+  fleet-net:
+    driver: bridge
+
+volumes:
+  agy_home_01:
+  agy_work_01:
+  agy_home_02:
+  agy_work_02:
+  agy_home_03:
+  agy_work_03:

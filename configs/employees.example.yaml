@@ -1,0 +1,32 @@
+# Copy this file to `configs/employees.yaml` and configure your organization's 1-to-1 seat roster.
+# Each worker container belongs strictly to ONE licensed employee (no cross-user seat pooling).
+
+workspace_domain: studio.local
+
+policy:
+  max_prompts_per_batch: 8
+  max_parallel_per_worker: 2
+  default_job_timeout_seconds: 300
+  require_pre_tool_approval: false
+  blocked_prompt_terms:
+    - "confidential-unannounced-ip"
+
+employees:
+  # Seat 01 is `admin` so you can view the full worker roster and review audited assets.
+  - worker_id: agy-worker-01
+    employee_email: account-01@studio.local
+    role: admin
+    max_concurrency: 2
+    worker_token: change-me-worker-01-token
+
+  - worker_id: agy-worker-02
+    employee_email: account-02@studio.local
+    role: employee
+    max_concurrency: 2
+    worker_token: change-me-worker-02-token
+
+  - worker_id: agy-worker-03
+    employee_email: account-03@studio.local
+    role: employee
+    max_concurrency: 2
+    worker_token: change-me-worker-03-token

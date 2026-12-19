@@ -1,0 +1,426 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>AGY Studio Fleet — Image-Gen Control &amp; Audit</title>
+  <style>
+    :root {
+      --bg: #0f1117; --card: #171a23; --border: #272b39; --text: #e6e9f2;
+      --muted: #8f96ab; --accent: #6c8cff; --ok: #34d399; --warn: #fbbf24; --bad: #f87171;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: var(--bg); color: var(--text); }
+    header { display: flex; justify-content: space-between; align-items: center; padding: 14px 24px; border-bottom: 1px solid var(--border); background: #131620; flex-wrap: wrap; gap: 12px; }
+    header h1 { margin: 0; font-size: 18px; letter-spacing: 0.2px; }
+    .auth-bar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+    input, textarea, select { background: #0d0f15; color: var(--text); border: 1px solid var(--border); border-radius: 6px; padding: 7px 10px; font-size: 13px; }
+    button { background: var(--accent); color: #fff; border: none; border-radius: 6px; padding: 7px 13px; font-size: 13px; font-weight: 600; cursor: pointer; }
+    button.secondary { background: #262b3b; color: var(--text); }
+    button.ok { background: #059669; }
+    button.bad { background: #dc2626; }
+    button:disabled { opacity: 0.5; cursor: not-allowed; }
+    main { max-width: 1320px; margin: 0 auto; padding: 20px; display: grid; gap: 18px; }
+    .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; }
+    @media (max-width: 900px) { .grid-2 { grid-template-columns: 1fr; } }
+    .card { background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 16px; }
+    .card h2 { margin: 0 0 12px; font-size: 15px; display: flex; justify-content: space-between; align-items: center; }
+    table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    th, td { text-align: left; padding: 8px 6px; border-bottom: 1px solid var(--border); }
+    th { color: var(--muted); font-weight: 600; }
+    .pill { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 700; }
+    .pill.ok { background: rgba(52,211,153,0.15); color: var(--ok); }
+    .pill.warn { background: rgba(251,191,36,0.15); color: var(--warn); }
+    .pill.bad { background: rgba(248,113,113,0.15); color: var(--bad); }
+    .gallery { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 14px; }
+    .asset { background: #12151e; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; display: flex; flex-direction: column; }
+    .asset img { width: 100%; height: 180px; object-fit: contain; background: #090b10; }
+    .asset-body { padding: 10px; font-size: 12px; display: grid; gap: 6px; }
+    .muted { color: var(--muted); font-size: 12px; }
+    .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+    .msg { padding: 8px 10px; border-radius: 6px; font-size: 12px; background: #101422; border: 1px solid var(--border); margin-top: 8px; word-break: break-all; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>AGY Studio Fleet — Image-Gen Control &amp; Audit</h1>
+    <div class="auth-bar">
+      <select id="seatPreset" onchange="applySeatPreset()">
+        <option value="account-01@studio.local|admin">Seat 01 (account-01 — Admin)</option>
+        <option value="account-02@studio.local|employee">Seat 02 (account-02)</option>
+        <option value="account-03@studio.local|employee">Seat 03 (account-03)</option>
+        <option value="account-04@studio.local|employee">Seat 04 (account-04)</option>
+        <option value="account-05@studio.local|employee">Seat 05 (account-05)</option>
+        <option value="">Custom email…</option>
+      </select>
+      <input id="emailInput" value="account-01@studio.local" placeholder="Workspace email (dev header)" size="24" />
+      <select id="roleInput">
+        <option value="employee">employee</option>
+        <option value="reviewer">reviewer</option>
+        <option value="admin" selected>admin</option>
+      </select>
+      <input id="jwtInput" placeholder="Or Bearer JWT" type="password" size="20" />
+      <button onclick="refreshAll()">Refresh</button>
+    </div>
+  </header>
+
+  <main>
+    <div class="grid-2">
+      <section class="card">
+        <h2>My Antigravity Seat Onboarding <span class="muted">1-to-1 Workspace Login</span></h2>
+        <div class="row" style="margin-bottom:8px">
+          <input id="loginHintInput" placeholder="Target Google email (optional login_hint, e.g. user@gmail.com)" style="flex:1" />
+        </div>
+        <div class="row">
+          <button onclick="startLogin()">1. Connect My AGY Account</button>
+          <button class="secondary" onclick="logoutWorker()">Sign Out</button>
+        </div>
+        <div id="loginBox" class="msg" style="display:none"></div>
+        <pre id="loginPtyBox" class="msg" style="display:none; white-space:pre-wrap; font-family:ui-monospace,SFMono-Regular,Menlo,monospace; max-height:220px; overflow:auto; background:#090b10"></pre>
+        <div id="codeRow" class="row" style="margin-top:8px; display:none">
+          <input id="authCodeInput" placeholder="Paste Google authorization code" style="flex:1" onkeydown="if(event.key==='Enter')submitLoginCode()" />
+          <button id="submitCodeBtn" class="ok" onclick="submitLoginCode()">2. Complete Sign-In</button>
+        </div>
+        <div id="tuiKeysRow" class="row" style="margin-top:6px; display:none">
+          <span class="muted">Workspace / TUI keys:</span>
+          <button class="secondary" style="padding:4px 9px" onclick="sendLoginKey('::UP::')">↑ Up</button>
+          <button class="secondary" style="padding:4px 9px" onclick="sendLoginKey('::DOWN::')">↓ Down</button>
+          <button class="ok" style="padding:4px 9px" onclick="sendLoginKey('::ENTER::')">↵ Enter</button>
+          <button class="secondary" style="padding:4px 9px" onclick="sendLoginKey('1')">1</button>
+          <button class="secondary" style="padding:4px 9px" onclick="sendLoginKey('2')">2</button>
+          <button class="secondary" style="padding:4px 9px" onclick="sendLoginKey('3')">3</button>
+          <button class="secondary" style="padding:4px 9px" onclick="sendLoginKey('::SPACE::')">Space</button>
+        </div>
+      </section>
+
+      <section class="card">
+        <h2>Pending Happy-Style Approvals <span id="approvalCount" class="pill warn">0</span></h2>
+        <div id="approvalsList" class="muted">No pending tool approvals.</div>
+      </section>
+    </div>
+
+    <div class="grid-2">
+      <section class="card">
+        <h2>Submit Image-Gen Batch (Own Worker Fan-Out)</h2>
+        <div style="display:grid; gap:8px">
+          <div class="row">
+            <input id="projectInput" placeholder="Game project (e.g. project-aurora)" value="project-aurora" style="flex:1" />
+            <input id="parallelInput" type="number" min="1" max="4" value="2" style="width:76px" title="Max parallel jobs" />
+          </div>
+          <textarea id="promptsInput" rows="4" placeholder="One image prompt per line..."></textarea>
+          <div class="row">
+            <button onclick="submitBatch()">Generate &amp; Audit</button>
+            <span id="submitStatus" class="muted"></span>
+          </div>
+        </div>
+      </section>
+
+      <section class="card">
+        <h2>Employee Workers</h2>
+        <table>
+          <thead><tr><th>Worker</th><th>Seat</th><th>Google Account</th><th>Conn</th><th>Auth</th><th>Action</th></tr></thead>
+          <tbody id="workersTable"></tbody>
+        </table>
+      </section>
+    </div>
+
+    <section class="card">
+      <h2>Recent Jobs</h2>
+      <table>
+        <thead><tr><th>Job</th><th>Employee</th><th>Status</th><th>Prompt</th><th>Conversation</th><th>Error</th></tr></thead>
+        <tbody id="jobsTable"></tbody>
+      </table>
+    </section>
+
+    <section class="card">
+      <h2>
+        Central Audit Asset Vault
+        <span class="row">
+          <input id="filterProject" placeholder="Project" size="14" />
+          <select id="filterStatus">
+            <option value="">All statuses</option>
+            <option value="PENDING">PENDING</option>
+            <option value="APPROVED">APPROVED</option>
+            <option value="REJECTED">REJECTED</option>
+          </select>
+          <input id="filterSearch" placeholder="Search prompt..." size="18" />
+          <button class="secondary" onclick="loadAssets()">Filter</button>
+        </span>
+      </h2>
+      <div id="gallery" class="gallery"></div>
+    </section>
+  </main>
+
+  <script>
+    let activeLoginSessionId = null;
+
+    function authHeaders() {
+      const h = { "Content-Type": "application/json" };
+      const jwt = document.getElementById("jwtInput").value.trim();
+      const email = document.getElementById("emailInput").value.trim();
+      const role = document.getElementById("roleInput").value;
+      if (jwt) {
+        h["Authorization"] = "Bearer " + jwt;
+      } else if (email) {
+        h["x-employee-email"] = email;
+        h["x-employee-role"] = role;
+      }
+      return h;
+    }
+
+    async function api(path, opts = {}) {
+      const res = await fetch(path, { ...opts, headers: { ...authHeaders(), ...(opts.headers || {}) } });
+      const text = await res.text();
+      if (!res.ok) throw new Error(text || res.statusText);
+      return text ? JSON.parse(text) : {};
+    }
+
+    function pill(status) {
+      const s = (status || "").toUpperCase();
+      const cls = ["ONLINE","READY","COMPLETED","APPROVED"].includes(s) ? "ok"
+        : ["PENDING","QUEUED","RUNNING","GENERATING","AWAITING_APPROVAL"].includes(s) ? "warn" : "bad";
+      return `<span class="pill ${cls}">${s}</span>`;
+    }
+
+    async function loadWorkers() {
+      const data = await api("/api/workers");
+      const tbody = document.getElementById("workersTable");
+      tbody.innerHTML = (data.workers || []).map(w => `
+        <tr>
+          <td>${escapeHtml(w.worker_id)}</td>
+          <td>${escapeHtml(w.employee_email)}</td>
+          <td>${w.signed_in_email ? `<strong>${escapeHtml(w.signed_in_email)}</strong>` : '<span class="muted">-</span>'}</td>
+          <td>${pill(w.connection_state)}</td>
+          <td>${pill(w.auth_status)}</td>
+          <td><button class="secondary" style="padding:4px 8px;font-size:11px" onclick="selectWorker('${escapeHtml(w.employee_email)}')">Select</button></td>
+        </tr>`).join("") || `<tr><td colspan="6" class="muted">No workers registered.</td></tr>`;
+    }
+
+    function selectWorker(email) {
+      document.getElementById("emailInput").value = email;
+      const role = email.startsWith("account-01@") ? "admin" : "employee";
+      document.getElementById("roleInput").value = role;
+      const preset = document.getElementById("seatPreset");
+      const targetVal = `${email}|${role}`;
+      preset.value = [...preset.options].some(o => o.value === targetVal) ? targetVal : "";
+      document.getElementById("loginBox").style.display = "none";
+      document.getElementById("loginPtyBox").style.display = "none";
+      document.getElementById("codeRow").style.display = "none";
+      document.getElementById("tuiKeysRow").style.display = "none";
+      activeLoginSessionId = null;
+      refreshAll();
+    }
+
+    async function loadJobs() {
+      const data = await api("/api/jobs");
+      const tbody = document.getElementById("jobsTable");
+      tbody.innerHTML = (data.jobs || []).map(j => `
+        <tr>
+          <td><code>${j.job_id.slice(0, 8)}</code></td>
+          <td>${escapeHtml(j.employee_email)}</td>
+          <td>${pill(j.status)}</td>
+          <td>${escapeHtml(j.prompt.slice(0, 72))}</td>
+          <td><code>${j.conversation_id || "-"}</code></td>
+          <td class="muted">${escapeHtml(j.error_message || "")}</td>
+        </tr>`).join("") || `<tr><td colspan="6" class="muted">No jobs yet.</td></tr>`;
+    }
+
+    async function loadApprovals() {
+      const data = await api("/api/approvals");
+      const list = data.approvals || [];
+      document.getElementById("approvalCount").textContent = String(list.length);
+      const el = document.getElementById("approvalsList");
+      if (!list.length) { el.innerHTML = '<span class="muted">No pending tool approvals.</span>'; return; }
+      el.innerHTML = list.map(a => `
+        <div class="msg">
+          <div><strong>${escapeHtml(a.tool_name)}</strong> (${escapeHtml(a.employee_email)})</div>
+          <div class="muted">${escapeHtml(a.reason || a.tool_args_json)}</div>
+          <div class="row" style="margin-top:6px">
+            <button class="ok" onclick="respondApproval('${a.approval_id}', true)">Approve</button>
+            <button class="bad" onclick="respondApproval('${a.approval_id}', false)">Deny</button>
+          </div>
+        </div>`).join("");
+    }
+
+    async function respondApproval(id, allow) {
+      await api(`/api/approvals/${encodeURIComponent(id)}`, {
+        method: "POST",
+        body: JSON.stringify({ allow, reason: allow ? "approved in studio UI" : "denied in studio UI" })
+      });
+      await refreshAll();
+    }
+
+    async function loadAssets() {
+      const qs = new URLSearchParams();
+      const proj = document.getElementById("filterProject").value.trim();
+      const st = document.getElementById("filterStatus").value;
+      const q = document.getElementById("filterSearch").value.trim();
+      if (proj) qs.set("game_project", proj);
+      if (st) qs.set("review_status", st);
+      if (q) qs.set("search_prompt", q);
+      const data = await api("/api/assets?" + qs.toString());
+      const gallery = document.getElementById("gallery");
+      const items = data.assets || [];
+      if (!items.length) { gallery.innerHTML = '<div class="muted">No audited assets match filter.</div>'; return; }
+      gallery.innerHTML = items.map(a => `
+        <div class="asset">
+          <img src="${a.signed_download_url}" alt="${escapeHtml(a.prompt_excerpt)}" loading="lazy" />
+          <div class="asset-body">
+            <div class="row" style="justify-content:space-between">
+              <strong>${escapeHtml(a.game_project)}</strong>
+              ${pill(a.review_status)}
+            </div>
+            <div>${escapeHtml(a.prompt_excerpt)}</div>
+            <div class="muted">${escapeHtml(a.employee_email)} • ${a.width || "?"}x${a.height || "?"} • ${a.sha256.slice(0,10)}</div>
+            <div class="row">
+              <button class="ok" onclick="reviewAsset('${a.asset_id}','APPROVED')">Approve</button>
+              <button class="bad" onclick="reviewAsset('${a.asset_id}','REJECTED')">Reject</button>
+            </div>
+          </div>
+        </div>`).join("");
+    }
+
+    async function reviewAsset(id, status) {
+      await api(`/api/assets/${encodeURIComponent(id)}/review`, {
+        method: "POST",
+        body: JSON.stringify({ review_status: status, review_note: `Marked ${status} in Studio UI` })
+      });
+      await loadAssets();
+    }
+
+    async function submitBatch() {
+      const project = document.getElementById("projectInput").value.trim() || "unassigned";
+      const maxParallel = parseInt(document.getElementById("parallelInput").value, 10) || 2;
+      const lines = document.getElementById("promptsInput").value.split("\n").map(s => s.trim()).filter(Boolean);
+      const statusEl = document.getElementById("submitStatus");
+      if (!lines.length) { statusEl.textContent = "Enter at least one prompt."; return; }
+      try {
+        const res = await api("/api/batches", {
+          method: "POST",
+          body: JSON.stringify({
+            game_project: project,
+            max_parallel: maxParallel,
+            prompts: lines.map((p, i) => ({ label: `variant_${i+1}`, prompt: p }))
+          })
+        });
+        statusEl.textContent = `Submitted batch ${res.batch_id.slice(0,8)} (${res.job_ids.length} jobs)`;
+        await refreshAll();
+      } catch (e) {
+        statusEl.textContent = "Error: " + e.message;
+      }
+    }
+
+    async function startLogin() {
+      const box = document.getElementById("loginBox");
+      const ptyBox = document.getElementById("loginPtyBox");
+      const hint = document.getElementById("loginHintInput").value.trim();
+      box.style.display = "block";
+      ptyBox.style.display = "none";
+      document.getElementById("tuiKeysRow").style.display = "none";
+      document.getElementById("authCodeInput").placeholder = "Paste Google authorization code";
+      document.getElementById("submitCodeBtn").textContent = "2. Complete Sign-In";
+      box.textContent = "Starting agy login --no-browser in your worker...";
+      try {
+        const c = await api("/api/auth/login/start", {
+          method: "POST",
+          body: JSON.stringify({ login_hint: hint })
+        });
+        activeLoginSessionId = c.login_session_id;
+        box.innerHTML = `<div>Worker <strong>${escapeHtml(c.worker_id)}</strong> (${escapeHtml(c.employee_email)})${hint ? ` → hint: <strong>${escapeHtml(hint)}</strong>` : ""}:</div>
+          <div style="margin-top:6px"><a href="${escapeHtml(c.auth_url)}" target="_blank" rel="noopener" style="color:#8cb4ff; font-weight:600">Open Google Sign-In ↗</a></div>
+          <div class="muted" style="margin-top:4px">${escapeHtml(c.auth_url)}</div>
+          <div class="muted" style="margin-top:4px">Tip: open in an Incognito window or separate browser profile for each Google account, then paste the one-time code below. Workspace quota/project prompts will appear interactively right here.</div>`;
+        document.getElementById("codeRow").style.display = "flex";
+      } catch (e) {
+        box.textContent = "Login start failed: " + e.message;
+      }
+    }
+
+    function applySeatPreset() {
+      const v = document.getElementById("seatPreset").value;
+      if (!v) return;
+      const [email, role] = v.split("|");
+      document.getElementById("emailInput").value = email;
+      document.getElementById("roleInput").value = role;
+      document.getElementById("loginBox").style.display = "none";
+      document.getElementById("loginPtyBox").style.display = "none";
+      document.getElementById("codeRow").style.display = "none";
+      document.getElementById("tuiKeysRow").style.display = "none";
+      activeLoginSessionId = null;
+      refreshAll();
+    }
+
+    async function sendLoginKey(token) {
+      if (!activeLoginSessionId) return;
+      await sendLoginInput(token);
+    }
+
+    async function submitLoginCode() {
+      const code = document.getElementById("authCodeInput").value.trim();
+      if (!activeLoginSessionId) return;
+      await sendLoginInput(code || "::ENTER::");
+    }
+
+    async function sendLoginInput(payload) {
+      const box = document.getElementById("loginBox");
+      const ptyBox = document.getElementById("loginPtyBox");
+      const btn = document.getElementById("submitCodeBtn");
+      btn.disabled = true;
+      try {
+        const res = await api("/api/auth/login/submit", {
+          method: "POST",
+          body: JSON.stringify({ login_session_id: activeLoginSessionId, authorization_code: payload })
+        });
+        document.getElementById("authCodeInput").value = "";
+        if (res.auth_status === "PROMPT_REQUIRED") {
+          ptyBox.style.display = "block";
+          ptyBox.textContent = res.message || "(waiting for selection)";
+          document.getElementById("codeRow").style.display = "flex";
+          document.getElementById("tuiKeysRow").style.display = "flex";
+          document.getElementById("authCodeInput").placeholder = "Type option / GCP project ID, or click ↑/↓/↵ below";
+          btn.textContent = "Send Reply";
+          box.textContent = `Worker ${res.worker_id}: interactive prompt (select Workspace quota / project below)`;
+        } else {
+          document.getElementById("loginHintInput").value = "";
+          document.getElementById("codeRow").style.display = "none";
+          document.getElementById("tuiKeysRow").style.display = "none";
+          if (res.auth_status === "READY") {
+            ptyBox.style.display = "none";
+          } else if (res.message) {
+            ptyBox.style.display = "block";
+            ptyBox.textContent = res.message;
+          }
+          activeLoginSessionId = null;
+          const acct = res.signed_in_email ? ` (${res.signed_in_email})` : "";
+          box.textContent = `Worker ${res.worker_id}${acct}: ${res.auth_status} — ${res.message}`;
+          await loadWorkers();
+        }
+      } catch (e) {
+        box.textContent = "Login submit failed: " + e.message;
+      } finally {
+        btn.disabled = false;
+      }
+    }
+
+    async function logoutWorker() {
+      await api("/api/auth/logout", { method: "POST" });
+      await loadWorkers();
+    }
+
+    function escapeHtml(s) {
+      return String(s || "").replace(/[&<>"']/g, m => ({ "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;" }[m]));
+    }
+
+    async function refreshAll() {
+      try {
+        await Promise.all([loadWorkers(), loadJobs(), loadApprovals(), loadAssets()]);
+      } catch (e) {
+        console.warn(e);
+      }
+    }
+
+    refreshAll();
+    setInterval(refreshAll, 5000);
+  </script>
+</body>
+</html>

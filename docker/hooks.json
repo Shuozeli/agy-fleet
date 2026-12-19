@@ -1,0 +1,42 @@
+{
+  "studio-image-audit": {
+    "PreInvocation": [
+      {
+        "type": "command",
+        "command": "/usr/local/bin/agy-audit-hook --event prompt --empty-ok",
+        "timeout": 15
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "generate_image|invoke_subagent|image",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/usr/local/bin/agy-audit-hook --event pre_tool --fail-closed",
+            "timeout": 310
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "generate_image|invoke_subagent|image|write_file",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/usr/local/bin/agy-audit-hook --event post_tool --fail-closed --empty-ok",
+            "timeout": 60
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "type": "command",
+        "command": "/usr/local/bin/agy-audit-hook --event stop --empty-ok",
+        "timeout": 30
+      }
+    ]
+  }
+}
